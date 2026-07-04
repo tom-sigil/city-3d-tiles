@@ -1,0 +1,22 @@
+{
+  "name": "city-3d-tiles",
+  "version": "0.1.0",
+  "description": "Stream Google Photorealistic 3D Tiles and render them with Three.js",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "3d-tiles-renderer": "^0.4.0",
+    "three": "^0.170.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/three": "^0.170.0",
+    "typescript": "^5.7.2",
+    "vite": "^5.4.11"
+  }
+}
