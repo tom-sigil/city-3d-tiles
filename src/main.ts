@@ -85,18 +85,44 @@ controls.enableDamping = true;
 controls.dampingFactor = 0.08;
 controls.maxPolarAngle = Math.PI * 0.49;
 
+// ---- Realtime trains overlay ------------------------------------------------
+import { ReferenceMap } from './trains/reference';
+import { FeedClient } from './trains/feed';
+import { TrainStore } from './trains/store';
+import { TrainOverlay } from './trains/overlay';
+
+const trainRef = new ReferenceMap();
+const trainStore = new TrainStore(trainRef, tilesRenderer.group);
+const trainOverlay = new TrainOverlay();
+scene.add(trainOverlay.group);
+
+const feedStatusEl = document.getElementById('feed-status');
+const trainCountEl = document.getElementById('train-count');
+
+const feed = new FeedClient({
+  reference: trainRef,
+  onMovement: (msg) => trainStore.onMovement(msg),
+  onStatus: (status, extra) => {
+    if (feedStatusEl) feedStatusEl.textContent = status;
+    if (extra?.refSize != null && trainCountEl) {
+      trainCountEl.textContent = `${trainStore.size} tracked`;
+    }
+  },
+});
+feed.start();
+
 // After ReorientationPlugin(recenter:true) the chosen city sits at the world
 // origin (0,0,0). The tileset is the whole Earth, so getBoundingSphere returns
 // Earth's radius (~13M m) — useless for framing a city. Instead, frame at city
 // scale around the origin and let the user zoom from there.
-const CITY_VIEW_RADIUS = 2000; // metres — a typical city spans a few km
+const CITY_VIEW_RADIUS = 1000; // metres — a typical city spans a few km
 const frameOnce = () => {
   if (!tilesRenderer.root) return false;
   controls.target.set(0, 0, 0);
   camera.position
     .set(1, 0.6, 1)
     .normalize()
-    .multiplyScalar(CITY_VIEW_RADIUS * 2.4);
+    .multiplyScalar(CITY_VIEW_RADIUS);
   camera.near = 1;
   camera.far = CITY_VIEW_RADIUS * 50;
   camera.updateProjectionMatrix();
@@ -110,7 +136,58 @@ const frameOnce = () => {
   return true;
 };
 
+// ---- WASD movement over the terrain ----------------------------------------
+// Pans camera + orbit target together across the horizontal plane so the
+// orbit relationship is preserved. W/S = forward/back along the camera's view
+// direction (flattened to horizontal); A/D = strafe left/right.
+// Shift = 3x faster. Movement is applied per-frame using delta time.
+const keys: Record<string, boolean> = {};
+window.addEventListener('keydown', (e) => {
+  // Ignore key repeats so held keys stay true via the map.
+  keys[e.code] = true;
+  if (['KeyW', 'KeyA', 'KeyS', 'KeyD'].includes(e.code)) e.preventDefault();
+});
+window.addEventListener('keyup', (e) => {
+  keys[e.code] = false;
+});
+window.addEventListener('blur', () => {
+  for (const k of Object.keys(keys)) keys[k] = false;
+});
+
+const MOVE_SPEED = 200; // metres per second (base)
+const tmpForward = new THREE.Vector3();
+const tmpRight = new THREE.Vector3();
+const tmpDelta = new THREE.Vector3();
+
+function updateWASD(dt: number) {
+  let f = 0;
+  let s = 0;
+  if (keys['KeyW']) f += 1;
+  if (keys['KeyS']) f -= 1;
+  if (keys['KeyA']) s += 1;
+  if (keys['KeyD']) s -= 1;
+  if (f === 0 && s === 0) return;
+
+  // Forward = camera look direction, flattened to horizontal plane (y=0).
+  camera.getWorldDirection(tmpForward);
+  tmpForward.y = 0;
+  if (tmpForward.lengthSq() < 1e-6) return;
+  tmpForward.normalize();
+  // Right = perpendicular to forward, in the horizontal plane.
+  tmpRight.set(tmpForward.z, 0, -tmpForward.x);
+
+  const speed = MOVE_SPEED * (keys['ShiftLeft'] || keys['ShiftRight'] ? 3 : 1);
+  tmpDelta
+    .set(0, 0, 0)
+    .addScaledVector(tmpForward, f)
+    .addScaledVector(tmpRight, s)
+    .multiplyScalar(speed * dt);
+  camera.position.add(tmpDelta);
+  controls.target.add(tmpDelta);
+}
+
 // ---- Lighting --------------------------------------------------------------
+const clock = new THREE.Clock();
 scene.add(new THREE.HemisphereLight(0xffffff, 0x445566, 1.0));
 const sun = new THREE.DirectionalLight(0xffffff, 2.2);
 sun.position.set(1000, 1200, 600);
@@ -132,11 +209,14 @@ window.addEventListener('resize', () => {
 let framed = false;
 function animate() {
   requestAnimationFrame(animate);
+  updateWASD(clock.getDelta());
   controls.update();
   tilesRenderer.update();
   if (!framed && tilesRenderer.root) {
     framed = frameOnce();
   }
+  trainOverlay.update(camera, trainStore, performance.now());
+  if (trainCountEl) trainCountEl.textContent = `${trainStore.size} tracked / ${trainOverlay.visibleCount} visible`;
   renderer.render(scene, camera);
   tileStats.textContent = `${tilesRenderer.visibleTiles.size} visible / ${tilesRenderer.activeTiles.size} active`;
 }
