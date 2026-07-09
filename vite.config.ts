@@ -1,11 +1,14 @@
 import { defineConfig } from 'vite';
 import pg from 'pg';
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
 
 const { Pool } = pg;
 const DATABASE_URL = process.env.DATABASE_URL ?? 'postgresql://city_tiles:city_tiles@localhost:5432/city_tiles';
+const DRAPE_CACHE_DIR = path.resolve(process.cwd(), 'tools/drape-cache');
 
 export default defineConfig({
-  plugins: [drapeApiPlugin()],
+  plugins: [drapeApiPlugin(), drapeCachePlugin()],
   server: {
     port: 5173,
     open: true,
@@ -15,6 +18,7 @@ export default defineConfig({
       input: {
         main: 'index.html',
         offlineDrape: 'tools/offline-drape.html',
+        offlineDrape2pass: 'tools/offline-drape-2pass.html',
         drapeEditor: 'tools/drape-editor.html',
       },
     },
@@ -338,4 +342,140 @@ interface Bbox {
   minLat: number;
   maxLon: number;
   maxLat: number;
+}
+
+// ---------------------------------------------------------------------------
+// Drape geometry cache plugin
+//
+// Stores Google 3D Tiles mesh geometry captured during the 2-pass offline
+// drape so that the drape pass can re-run without hitting Google again.
+//
+// Endpoints:
+//   GET    /api/drape-cache/runs                          list manifests
+//   GET    /api/drape-cache/runs/:id/manifest.json        manifest
+//   GET    /api/drape-cache/runs/:id/chunks/:file         chunk .glb
+//   POST   /api/drape-cache/runs                          init run  {id,name}
+//   POST   /api/drape-cache/runs/:id/chunks?n=<i>         upload chunk (binary)
+//   POST   /api/drape-cache/runs/:id/manifest             finalize manifest
+// ---------------------------------------------------------------------------
+function drapeCachePlugin() {
+  return {
+    name: 'drape-cache',
+    configureServer(server: import('vite').ViteDevServer) {
+      void fs.mkdir(DRAPE_CACHE_DIR, { recursive: true });
+
+      server.httpServer?.once('close', () => {});
+
+      server.middlewares.use(async (req, res, next) => {
+        const url = new URL(req.url ?? '/', 'http://localhost');
+        const match = (re: RegExp) => url.pathname.match(re);
+
+        try {
+          if (url.pathname === '/api/drape-cache/runs') {
+            if (req.method === 'GET') {
+              sendJson(res, await listCacheRuns());
+              return;
+            }
+            if (req.method === 'POST') {
+              const body = await readJson(req) as { id: string; name: string };
+              const dir = path.join(DRAPE_CACHE_DIR, body.id);
+              await fs.mkdir(path.join(dir, 'chunks'), { recursive: true });
+              sendJson(res, { id: body.id });
+              return;
+            }
+          }
+
+          let m = match(/^\/api\/drape-cache\/runs\/([^/]+)\/manifest\.json$/);
+          if (req.method === 'GET' && m) {
+            const file = path.join(DRAPE_CACHE_DIR, m[1], 'manifest.json');
+            const data = await fs.readFile(file);
+            res.setHeader('Content-Type', 'application/json');
+            res.end(data);
+            return;
+          }
+
+          m = match(/^\/api\/drape-cache\/runs\/([^/]+)\/chunks\/([^/]+)$/);
+          if (req.method === 'GET' && m) {
+            const file = path.join(DRAPE_CACHE_DIR, m[1], 'chunks', m[2]);
+            const data = await fs.readFile(file);
+            res.setHeader('Content-Type', 'model/gltf-binary');
+            res.end(data);
+            return;
+          }
+
+          m = match(/^\/api\/drape-cache\/runs\/([^/]+)\/chunks$/);
+          if (req.method === 'POST' && m) {
+            const n = Number(url.searchParams.get('n'));
+            if (!Number.isInteger(n) || n <= 0) {
+              sendJson(res, { error: 'Invalid chunk index' }, 400);
+              return;
+            }
+            const file = path.join(DRAPE_CACHE_DIR, m[1], 'chunks', `chunk-${String(n).padStart(4, '0')}.glb`);
+            const chunks: Buffer[] = [];
+            for await (const chunk of req) {
+              chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk);
+            }
+            await fs.writeFile(file, Buffer.concat(chunks));
+            sendJson(res, { n });
+            return;
+          }
+
+          m = match(/^\/api\/drape-cache\/runs\/([^/]+)\/manifest$/);
+          if (req.method === 'POST' && m) {
+            const body = await readJson(req);
+            const file = path.join(DRAPE_CACHE_DIR, m[1], 'manifest.json');
+            await fs.writeFile(file, JSON.stringify(body, null, 2));
+            sendJson(res, { id: m[1] });
+            return;
+          }
+        } catch (e) {
+          console.error('[drape-cache] request failed', e);
+          sendJson(res, { error: e instanceof Error ? e.message : String(e) }, 500);
+          return;
+        }
+
+        next();
+      });
+    },
+  };
+}
+
+interface CacheRunSummary {
+  id: string;
+  name: string;
+  createdAt: string;
+  chunkCount: number;
+  pointCount: number;
+}
+
+async function listCacheRuns(): Promise<CacheRunSummary[]> {
+  let entries: import('node:fs').Dirent[];
+  try {
+    entries = await fs.readdir(DRAPE_CACHE_DIR, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+
+  const summaries: CacheRunSummary[] = [];
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+    let manifest: Record<string, unknown>;
+    try {
+      manifest = JSON.parse(
+        await fs.readFile(path.join(DRAPE_CACHE_DIR, entry.name, 'manifest.json'), 'utf8'),
+      ) as Record<string, unknown>;
+    } catch {
+      continue;
+    }
+    summaries.push({
+      id: entry.name,
+      name: String(manifest.name ?? entry.name),
+      createdAt: String(manifest.createdAt ?? ''),
+      chunkCount: Array.isArray(manifest.chunks) ? (manifest.chunks as unknown[]).length : 0,
+      pointCount: Array.isArray(manifest.points) ? (manifest.points as unknown[]).length : 0,
+    });
+  }
+
+  summaries.sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
+  return summaries;
 }

@@ -101,3 +101,41 @@ After editing, rerun:
 ```bash
 npm run tracks:export:draped
 ```
+
+## Offline Draping — 2 Pass (Cached Geometry)
+
+The single-pass prototype drapes against whatever coarse LOD the fixed overhead
+camera pulls in, which is less accurate than the runtime drape (the runtime
+re-raycasts as the user's camera streams finer tiles). The 2-pass variant
+closes that gap offline and avoids re-hitting Google on every re-run.
+
+Run the dev server and open:
+
+```text
+http://127.0.0.1:5173/tools/offline-drape-2pass.html
+```
+
+### Pass 1 — Capture geometry
+
+`Capture high-detail geometry` walks a `LoadRegionPlugin` `SphereRegion`
+(`errorTarget = 1`, matching `useRecommendedSettings`) chunk-by-chunk along the
+Manchester Piccadilly track, forcing Google to stream the highest-LOD tiles
+along the path independent of the camera. Each chunk's loaded mesh geometry is
+exported to a GLB and persisted under `tools/drape-cache/<runId>/chunks/`,
+plus a `manifest.json` recording the reorientation matrix and the unique
+drape points. Requires `VITE_GOOGLE_API_KEY`.
+
+### Pass 2 — Drape from cache
+
+`Drape from cached geometry` reloads every chunk GLB into a plain Three.js
+scene (no network, no auth) and raycasts each manifest point against the
+cached mesh. The hit heights are saved to `track_drape_runs` /
+`track_drape_points` like the single-pass tool, so the same downstream
+pipeline applies:
+
+```bash
+npm run tracks:export:draped
+```
+
+Re-running the drape pass does not contact Google; only Pass 1 does. Confirm
+your Google Maps Platform terms before persisting derived mesh geometry.
