@@ -338,6 +338,7 @@ scene.add(sun);
 (window as unknown as { __camera: THREE.Camera }).__camera = camera;
 (window as unknown as { __renderer: typeof renderer }).__renderer = renderer;
 (window as unknown as { __scene: THREE.Scene }).__scene = scene;
+(window as unknown as { __trackOverlay: TrackOverlay }).__trackOverlay = trackOverlay;
 
 // ---- Resize ----------------------------------------------------------------
 window.addEventListener('resize', () => {
@@ -358,6 +359,7 @@ function animate() {
   controls.update();
   tilesRenderer.update();
   loadTracksOnce();
+  trackOverlay.updateDraping(tilesRenderer.group, camera, 4, nowMs);
   if (!framed && tilesRenderer.root) {
     framed = frameOnce();
   }
