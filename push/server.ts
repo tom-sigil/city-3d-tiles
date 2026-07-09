@@ -27,6 +27,7 @@ interface StompClientOptions {
   port: number;
   login: string;
   passcode: string;
+  clientId?: string;
   onConnect?: (headers: FrameHeaders) => void;
   onMessage?: (destination: string | undefined, body: string, headers: FrameHeaders) => void;
   onError?: (error: Error) => void;
@@ -69,11 +70,14 @@ const PROXY_PORT = Number(process.env.PROXY_PORT ?? 8081);
 
 const STOMP_HOST = process.env.STOMP_HOST ?? 'datafeeds.networkrail.co.uk';
 const STOMP_PORT = Number(process.env.STOMP_PORT ?? 61618);
+const STOMP_CLIENT_ID = process.env.STOMP_CLIENT_ID ?? 'city-3d-tiles-push';
 // Artemis uses bare destination names (no /topic/ prefix); the prefix is only
 // sent on SUBSCRIBE for compatibility but the broker echoes the bare name back
 // in MESSAGE headers. We subscribe with the bare name to match.
 const TOPIC_MVT = 'TRAIN_MVT_ALL_TOC';
 const TOPIC_TD = 'TD_ALL_SIG_AREA';
+const TOPIC_MVT_SUBSCRIPTION_NAME = process.env.TOPIC_MVT_SUBSCRIPTION_NAME ?? `${STOMP_CLIENT_ID}-${TOPIC_MVT}`;
+const TOPIC_TD_SUBSCRIPTION_NAME = process.env.TOPIC_TD_SUBSCRIPTION_NAME ?? `${STOMP_CLIENT_ID}-${TOPIC_TD}`;
 const LOG_ROTATE_BYTES = 20 * 1024 * 1024;
 const LOG_DIR = process.env.LOG_DIR ?? join(__dirname, 'logs');
 const LOG_BUCKET = 'sigil-rail';
@@ -206,6 +210,7 @@ class StompClient {
   private readonly port: number;
   private readonly login: string;
   private readonly passcode: string;
+  private readonly clientId?: string;
   private onConnect: (headers: FrameHeaders) => void;
   private onMessage: (destination: string | undefined, body: string, headers: FrameHeaders) => void;
   private onError: (error: Error) => void;
@@ -218,11 +223,12 @@ class StompClient {
   private rejectConnect?: (error: Error) => void;
   private heartbeatTimer: NodeJS.Timeout | null = null;
 
-  constructor({ host, port, login, passcode, onConnect, onMessage, onError, onClose }: StompClientOptions) {
+  constructor({ host, port, login, passcode, clientId, onConnect, onMessage, onError, onClose }: StompClientOptions) {
     this.host = host;
     this.port = port;
     this.login = login;
     this.passcode = passcode;
+    this.clientId = clientId;
     this.onConnect = onConnect ?? (() => undefined);
     this.onMessage = onMessage ?? (() => undefined);
     this.onError = onError ?? (() => undefined);
@@ -241,6 +247,7 @@ class StompClient {
           `host:${this.host}`,
           `login:${this.login}`,
           `passcode:${this.passcode}`,
+          ...(this.clientId ? [`client-id:${this.clientId}`] : []),
           'heart-beat:10000,10000',
           '',
           '\0',
@@ -267,7 +274,11 @@ class StompClient {
     });
   }
 
-  subscribe(dest: string, callback: (body: string, headers: FrameHeaders) => void): () => void {
+  subscribe(
+    dest: string,
+    callback: (body: string, headers: FrameHeaders) => void,
+    headers: FrameHeaders = {},
+  ): () => void {
     if (!this.sock) {
       throw new Error('STOMP socket not connected');
     }
@@ -284,7 +295,15 @@ class StompClient {
       previousOnMessage(destination, body, headers);
     };
 
-    const frame = ['SUBSCRIBE', `id:${id}`, `destination:${dest}`, 'ack:auto', '', '\0'].join('\n');
+    const frame = [
+      'SUBSCRIBE',
+      `id:${id}`,
+      `destination:${dest}`,
+      'ack:auto',
+      ...Object.entries(headers).map(([key, value]) => `${key}:${value}`),
+      '',
+      '\0',
+    ].join('\n');
     this.sock.write(frame);
 
     return () => {
@@ -461,6 +480,7 @@ async function runStompLoop(onMvt: (message: MovementMessage) => void): Promise<
         port: STOMP_PORT,
         login: NR_USER,
         passcode: NR_PASS,
+        clientId: STOMP_CLIENT_ID,
         onConnect: () => {
           stompReady = true;
         },
@@ -473,24 +493,32 @@ async function runStompLoop(onMvt: (message: MovementMessage) => void): Promise<
       });
 
       await client.connect();
-      client.subscribe(TOPIC_MVT, (body, headers) => {
-        try {
-          void writeTopicLog(TOPIC_MVT, body, headers).catch((error) => {
-            warn('topic log write error:', TOPIC_MVT, toError(error).message);
-          });
+      client.subscribe(
+        TOPIC_MVT,
+        (body, headers) => {
+          try {
+            void writeTopicLog(TOPIC_MVT, body, headers).catch((error) => {
+              warn('topic log write error:', TOPIC_MVT, toError(error).message);
+            });
 
-          for (const message of parseMvtBody(body)) {
-            onMvt(message);
+            for (const message of parseMvtBody(body)) {
+              onMvt(message);
+            }
+          } catch (error) {
+            warn('mvt parse error:', toError(error).message);
           }
-        } catch (error) {
-          warn('mvt parse error:', toError(error).message);
-        }
-      });
-      client.subscribe(TOPIC_TD, (body, headers) => {
-        void writeTopicLog(TOPIC_TD, body, headers).catch((error) => {
-          warn('topic log write error:', TOPIC_TD, toError(error).message);
-        });
-      });
+        },
+        { 'activemq.subscriptionName': TOPIC_MVT_SUBSCRIPTION_NAME },
+      );
+      client.subscribe(
+        TOPIC_TD,
+        (body, headers) => {
+          void writeTopicLog(TOPIC_TD, body, headers).catch((error) => {
+            warn('topic log write error:', TOPIC_TD, toError(error).message);
+          });
+        },
+        { 'activemq.subscriptionName': TOPIC_TD_SUBSCRIPTION_NAME },
+      );
 
       await new Promise<void>((resolve) => {
         const originalOnClose = client.onClose;
