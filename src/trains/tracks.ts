@@ -2,16 +2,12 @@ import * as THREE from 'three';
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
 import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js';
+import { TrackDraper, type DrapedPoint } from './draping';
 import { latLonToEcef, ecefToScene } from './latLongToEcef';
 
 const TRACK_HEIGHT = 5; // metres above the layer's base height
 const LINE_WIDTH_PX = 4;
 const TRACK_RENDER_ORDER = 10;
-const DRAPE_RAY_HEIGHT = 250;
-const DRAPE_RAY_FAR = DRAPE_RAY_HEIGHT * 2;
-const DRAPE_SURFACE_OFFSET = 2;
-const DRAPE_MAX_HEIGHT_DELTA = 120;
-const DRAPE_RETRY_INTERVAL_MS = 2000;
 
 interface GeoJSONLineString {
   type: 'LineString';
@@ -34,15 +30,9 @@ interface GeoJSONCollection {
   features: GeoJSONFeature[];
 }
 
-interface TrackPoint {
-  approx: THREE.Vector3;
-  draped: THREE.Vector3 | null;
-  queued: boolean;
-}
-
 interface TrackSegment {
-  start: TrackPoint;
-  end: TrackPoint;
+  start: DrapedPoint;
+  end: DrapedPoint;
   colour: THREE.Color;
 }
 
@@ -55,15 +45,9 @@ export class TrackOverlay {
   readonly group: THREE.Group;
   private lineSegments: LineSegments2 | null = null;
   private material: LineMaterial | null = null;
-  private points: TrackPoint[] = [];
+  private points: DrapedPoint[] = [];
   private segments: TrackSegment[] = [];
-  private drapeQueue: TrackPoint[] = [];
-  private lastDrapeRetryMs = 0;
-  private raycaster = new THREE.Raycaster();
-  private up = new THREE.Vector3(0, 1, 0);
-  private down = new THREE.Vector3(0, -1, 0);
-  private rayOrigin = new THREE.Vector3();
-  private projected = new THREE.Vector3();
+  private draper = new TrackDraper(this.points);
 
   constructor() {
     this.group = new THREE.Group();
@@ -79,7 +63,7 @@ export class TrackOverlay {
 
     const palette = makePalette();
     const colourCache = new Map<string, THREE.Color>();
-    const pointCache = new Map<string, TrackPoint>();
+    const pointCache = new Map<string, DrapedPoint>();
 
     const getPoint = (lon: number, lat: number) => {
       const key = `${lon.toFixed(7)},${lat.toFixed(7)}`;
@@ -88,11 +72,11 @@ export class TrackOverlay {
         point = {
           approx: ecefToScene(latLonToEcef(lat, lon, baseHeight + TRACK_HEIGHT), tilesGroup),
           draped: null,
-          queued: true,
+          queued: false,
         };
         pointCache.set(key, point);
         this.points.push(point);
-        this.drapeQueue.push(point);
+        this.draper.queuePoint(point);
       }
       return point;
     };
@@ -147,30 +131,8 @@ export class TrackOverlay {
     budgetMs = 4,
     nowMs = performance.now(),
   ): void {
-    if (!this.lineSegments || !tilesGroup.visible) return;
-
-    if (this.drapeQueue.length === 0 && nowMs - this.lastDrapeRetryMs >= DRAPE_RETRY_INTERVAL_MS) {
-      this.lastDrapeRetryMs = nowMs;
-      this.requeueVisibleUndrapedPoints(camera);
-    }
-
-    if (this.drapeQueue.length === 0) return;
-
-    const startMs = performance.now();
-    let changed = false;
-
-    while (this.drapeQueue.length > 0 && performance.now() - startMs < budgetMs) {
-      const point = this.drapeQueue.pop()!;
-      point.queued = false;
-
-      const draped = this.drapePoint(point.approx, tilesGroup);
-      if (draped) {
-        point.draped = draped;
-        changed = true;
-      }
-    }
-
-    if (changed) this.rebuildGeometry();
+    if (!this.lineSegments) return;
+    this.draper.update(tilesGroup, camera, () => this.rebuildGeometry(), budgetMs, nowMs);
   }
 
   dispose(): void {
@@ -183,8 +145,7 @@ export class TrackOverlay {
     }
     this.points = [];
     this.segments = [];
-    this.drapeQueue = [];
-    this.lastDrapeRetryMs = 0;
+    this.draper = new TrackDraper(this.points);
   }
 
   setResolution(width: number, height: number): void {
@@ -198,41 +159,11 @@ export class TrackOverlay {
     }
 
     return {
-      queued: this.drapeQueue.length,
+      queued: this.draper.queuedCount,
       draped,
       points: this.points.length,
       segments: this.segments.length,
     };
-  }
-
-  private requeueVisibleUndrapedPoints(camera: THREE.Camera): void {
-    for (const point of this.points) {
-      this.projected.copy(point.approx).project(camera);
-      const nearView =
-        Math.abs(this.projected.x) <= 1.5 &&
-        Math.abs(this.projected.y) <= 1.5 &&
-        this.projected.z >= -1 &&
-        this.projected.z <= 1;
-
-      if (!point.draped && !point.queued && nearView) {
-        point.queued = true;
-        this.drapeQueue.push(point);
-      }
-    }
-  }
-
-  private drapePoint(point: THREE.Vector3, tilesGroup: THREE.Object3D): THREE.Vector3 | null {
-    this.rayOrigin.copy(point).addScaledVector(this.up, DRAPE_RAY_HEIGHT);
-    this.raycaster.set(this.rayOrigin, this.down);
-    this.raycaster.near = 0;
-    this.raycaster.far = DRAPE_RAY_FAR;
-
-    const hit = this.raycaster
-      .intersectObject(tilesGroup, true)
-      .find((candidate) => Math.abs(candidate.point.y - point.y) <= DRAPE_MAX_HEIGHT_DELTA);
-
-    if (!hit) return null;
-    return hit.point.clone().addScaledVector(this.up, DRAPE_SURFACE_OFFSET);
   }
 
   private rebuildGeometry(): void {

@@ -27,6 +27,9 @@ const app = document.getElementById('app')!;
 const tileStats = document.getElementById('tile-stats')!;
 const googleLayerToggle = document.getElementById('google-layer-toggle') as HTMLInputElement;
 const trackLayerToggle = document.getElementById('track-layer-toggle') as HTMLInputElement;
+const locationSearchEl = document.getElementById('location-search')!;
+const locationSearchInput = document.getElementById('location-search-input') as HTMLInputElement;
+const locationResultsEl = document.getElementById('location-results')!;
 
 // ---- Scene -----------------------------------------------------------------
 const scene = new THREE.Scene();
@@ -166,6 +169,15 @@ function cancelDoubleClickAnimation() {
   doubleClickAnimationStartMs = null;
 }
 
+function animateCameraToTarget(target: THREE.Vector3) {
+  targetDelta.subVectors(target, controls.target);
+  animationCameraStart.copy(camera.position);
+  animationTargetStart.copy(controls.target);
+  animationCameraEnd.copy(camera.position).add(targetDelta);
+  animationTargetEnd.copy(target);
+  doubleClickAnimationStartMs = performance.now();
+}
+
 function updateDoubleClickAnimation(nowMs: number) {
   if (doubleClickAnimationStartMs == null) return;
 
@@ -193,12 +205,132 @@ renderer.domElement.addEventListener('dblclick', (e) => {
   const [hit] = clickRaycaster.intersectObject(tilesRenderer.group, true);
   if (!hit) return;
 
-  targetDelta.subVectors(hit.point, controls.target);
-  animationCameraStart.copy(camera.position);
-  animationTargetStart.copy(controls.target);
-  animationCameraEnd.copy(camera.position).add(targetDelta);
-  animationTargetEnd.copy(hit.point);
-  doubleClickAnimationStartMs = performance.now();
+  animateCameraToTarget(hit.point);
+});
+
+type LocationResult = {
+  display_name: string;
+  lat: string;
+  lon: string;
+};
+
+let locationSearchTimer: number | null = null;
+let locationSearchAbort: AbortController | null = null;
+let locationSearchSeq = 0;
+
+function setLocationResultsVisible(visible: boolean) {
+  locationResultsEl.classList.toggle('visible', visible);
+}
+
+function renderLocationStatus(message: string) {
+  locationResultsEl.replaceChildren();
+  const row = document.createElement('div');
+  row.className = 'location-result location-result-status';
+  row.textContent = message;
+  locationResultsEl.appendChild(row);
+  setLocationResultsVisible(true);
+}
+
+function moveCameraToLatLon(lat: number, lon: number) {
+  if (!tilesRenderer.root) {
+    renderLocationStatus('Map is still loading');
+    return;
+  }
+
+  tilesRenderer.group.updateMatrixWorld(true);
+  const target = ecefToScene(latLonToEcef(lat, lon, CITY_DEG.height), tilesRenderer.group);
+  animateCameraToTarget(target);
+  setLocationResultsVisible(false);
+}
+
+function renderLocationResults(results: LocationResult[]) {
+  locationResultsEl.replaceChildren();
+
+  if (results.length === 0) {
+    renderLocationStatus('No results found');
+    return;
+  }
+
+  for (const result of results) {
+    const row = document.createElement('button');
+    row.type = 'button';
+    row.className = 'location-result';
+    row.setAttribute('role', 'option');
+    row.textContent = result.display_name;
+    row.addEventListener('click', () => {
+      const lat = Number(result.lat);
+      const lon = Number(result.lon);
+      if (!Number.isFinite(lat) || !Number.isFinite(lon)) return;
+
+      locationSearchInput.value = result.display_name;
+      moveCameraToLatLon(lat, lon);
+    });
+    locationResultsEl.appendChild(row);
+  }
+
+  setLocationResultsVisible(true);
+}
+
+async function searchLocations(query: string, seq: number) {
+  locationSearchAbort?.abort();
+  locationSearchAbort = new AbortController();
+  renderLocationStatus('Searching...');
+
+  try {
+    const params = new URLSearchParams({
+      format: 'jsonv2',
+      countrycodes: 'gb',
+      limit: '6',
+      q: query,
+    });
+    const resp = await fetch(`https://nominatim.openstreetmap.org/search?${params}`, {
+      signal: locationSearchAbort.signal,
+      headers: { Accept: 'application/json' },
+    });
+    if (!resp.ok) throw new Error(`location search ${resp.status}`);
+
+    const results = (await resp.json()) as LocationResult[];
+    if (seq !== locationSearchSeq) return;
+    renderLocationResults(results);
+  } catch (e) {
+    if (e instanceof DOMException && e.name === 'AbortError') return;
+    console.warn('[location] search failed', e);
+    if (seq === locationSearchSeq) renderLocationStatus('Search failed');
+  }
+}
+
+locationSearchEl.addEventListener('keydown', (e) => {
+  e.stopPropagation();
+  if (e.key === 'Escape') setLocationResultsVisible(false);
+});
+locationSearchEl.addEventListener('pointerdown', (e) => e.stopPropagation());
+locationSearchEl.addEventListener('wheel', (e) => e.stopPropagation());
+
+locationSearchInput.addEventListener('input', () => {
+  const query = locationSearchInput.value.trim();
+  locationSearchSeq++;
+
+  if (locationSearchTimer != null) {
+    window.clearTimeout(locationSearchTimer);
+    locationSearchTimer = null;
+  }
+
+  if (query.length < 3) {
+    locationSearchAbort?.abort();
+    locationResultsEl.replaceChildren();
+    setLocationResultsVisible(false);
+    return;
+  }
+
+  const seq = locationSearchSeq;
+  locationSearchTimer = window.setTimeout(() => {
+    locationSearchTimer = null;
+    void searchLocations(query, seq);
+  }, 300);
+});
+
+document.addEventListener('pointerdown', (e) => {
+  if (!locationSearchEl.contains(e.target as Node)) setLocationResultsVisible(false);
 });
 
 // ---- Realtime trains overlay ------------------------------------------------
@@ -207,6 +339,7 @@ import { FeedClient } from './trains/feed';
 import { TrainStore } from './trains/store';
 import { TrainOverlay } from './trains/overlay';
 import { TrackOverlay } from './trains/tracks';
+import { latLonToEcef, ecefToScene } from './trains/latLongToEcef';
 
 const trackOverlay = new TrackOverlay();
 scene.add(trackOverlay.group);

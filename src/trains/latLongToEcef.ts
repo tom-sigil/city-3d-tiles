@@ -39,3 +39,40 @@ export function ecefToScene(
 ): THREE.Vector3 {
   return group.localToWorld(ecef.clone());
 }
+
+export interface LatLonHeight {
+  lat: number;
+  lon: number;
+  height: number;
+}
+
+/** Transform a scene-local world position back into ECEF metres. */
+export function sceneToEcef(
+  scenePoint: THREE.Vector3,
+  group: THREE.Object3D,
+): THREE.Vector3 {
+  return group.worldToLocal(scenePoint.clone());
+}
+
+/** Convert ECEF metres to WGS84 lat/lon/height (degrees, metres). */
+export function ecefToLatLonHeight(ecef: THREE.Vector3): LatLonHeight {
+  const ep2 = (A * A - B * B) / (B * B);
+  const p = Math.hypot(ecef.x, ecef.y);
+  const theta = Math.atan2(ecef.z * A, p * B);
+  const sinTheta = Math.sin(theta);
+  const cosTheta = Math.cos(theta);
+  const lat = Math.atan2(
+    ecef.z + ep2 * B * sinTheta ** 3,
+    p - E2 * A * cosTheta ** 3,
+  );
+  const lon = Math.atan2(ecef.y, ecef.x);
+  const sinLat = Math.sin(lat);
+  const N = A / Math.sqrt(1 - E2 * sinLat * sinLat);
+  const height = p / Math.cos(lat) - N;
+
+  return {
+    lat: (lat * 180) / Math.PI,
+    lon: (lon * 180) / Math.PI,
+    height,
+  };
+}

@@ -5,16 +5,19 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "drape:dev": "vite --host 127.0.0.1",
     "build": "tsc && vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "3d-tiles-renderer": "^0.4.0",
+    "pg": "^8.22.0",
     "three": "^0.170.0"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
+    "@types/pg": "^8.20.0",
     "@types/three": "^0.170.0",
     "typescript": "^5.7.2",
     "vite": "^5.4.11"
