@@ -1,0 +1,22 @@
+services:
+  postgres:
+    image: postgis/postgis:16-3.4
+    container_name: city_3d_tiles_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: city_tiles
+      POSTGRES_USER: city_tiles
+      POSTGRES_PASSWORD: city_tiles
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - /Users/tom.edge/Downloads/NWR_GTCL20260608:/import:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U city_tiles -d city_tiles"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  postgres_data:

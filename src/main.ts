@@ -85,16 +85,48 @@ controls.enableDamping = true;
 controls.dampingFactor = 0.08;
 controls.maxPolarAngle = Math.PI * 0.49;
 
+const clickRaycaster = new THREE.Raycaster();
+const clickNdc = new THREE.Vector2();
+const targetDelta = new THREE.Vector3();
+
+renderer.domElement.addEventListener('dblclick', (e) => {
+  e.preventDefault();
+
+  const rect = renderer.domElement.getBoundingClientRect();
+  clickNdc.set(
+    ((e.clientX - rect.left) / rect.width) * 2 - 1,
+    -(((e.clientY - rect.top) / rect.height) * 2 - 1),
+  );
+  clickRaycaster.setFromCamera(clickNdc, camera);
+
+  const [hit] = clickRaycaster.intersectObject(tilesRenderer.group, true);
+  if (!hit) return;
+
+  targetDelta.subVectors(hit.point, controls.target);
+  camera.position.add(targetDelta);
+  controls.target.copy(hit.point);
+  controls.update();
+});
+
 // ---- Realtime trains overlay ------------------------------------------------
 import { ReferenceMap } from './trains/reference';
 import { FeedClient } from './trains/feed';
 import { TrainStore } from './trains/store';
 import { TrainOverlay } from './trains/overlay';
+import { TrackOverlay } from './trains/tracks';
+
+const trackOverlay = new TrackOverlay();
+scene.add(trackOverlay.group);
 
 const trainRef = new ReferenceMap();
 const trainStore = new TrainStore(trainRef, tilesRenderer.group);
 const trainOverlay = new TrainOverlay();
 scene.add(trainOverlay.group);
+
+// Load track centre lines once the tiles group matrix is ready.
+trackOverlay.load('/tracks.geojson', tilesRenderer.group).catch((e) => {
+  console.warn('[tracks] failed to load', e);
+});
 
 const feedStatusEl = document.getElementById('feed-status');
 const trainCountEl = document.getElementById('train-count');

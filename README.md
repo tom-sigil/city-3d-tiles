@@ -20,6 +20,36 @@ npm run dev
 
 Open the printed `http://localhost:5173` URL. Drag to orbit, scroll to zoom, right-drag to pan.
 
+## PostGIS in Docker (for loading the GeoPackage)
+
+Bring up Postgres + PostGIS:
+
+```bash
+docker compose up -d postgres
+```
+
+This project includes `docker-compose.yml` with:
+
+- PostGIS database on `localhost:5432`
+- DB/user/password all set to `city_tiles`
+- Your `NWR_GTCL20260608` folder mounted read-only at `/import` inside the container
+
+To load the GeoPackage into PostGIS:
+
+```bash
+docker run --rm \
+  --network host \
+  -v /Users/tom.edge/Downloads/NWR_GTCL20260608:/import:ro \
+  ghcr.io/osgeo/gdal:alpine-small-latest \
+  ogr2ogr -f PostgreSQL \
+  "PG:host=127.0.0.1 port=5432 dbname=city_tiles user=city_tiles password=city_tiles" \
+  /import/NWR_GTCL20260608.gpkg \
+  -nln nwr_gtcl \
+  -nlt PROMOTE_TO_MULTI \
+  -lco GEOMETRY_NAME=geom \
+  -overwrite
+```
+
 ## How it works
 
 - `src/main.ts` builds a Three.js scene with hemisphere + directional lighting and `OrbitControls`.
