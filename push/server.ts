@@ -83,6 +83,7 @@ const LOG_DIR = process.env.LOG_DIR ?? join(__dirname, 'logs');
 const LOG_BUCKET = 'sigil-rail';
 const storage = new Storage();
 const bucket = storage.bucket(LOG_BUCKET);
+console.log(bucket.getFiles());
 
 const log = (...args: unknown[]) => console.log(new Date().toISOString(), '[proxy]', ...args);
 const warn = (...args: unknown[]) => console.warn(new Date().toISOString(), '[proxy]', ...args);
