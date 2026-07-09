@@ -5,14 +5,17 @@
   "type": "module",
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "start": "npm run build && node dist/server.js",
+    "start": "node --watch --experimental-strip-types src/server.ts",
+    "start:compiled": "npm run build && node dist/server.js",
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
-    "dotenv": "^16.4.5"
+    "dotenv": "^16.4.5",
+    "pg": "^8.22.0"
   },
   "devDependencies": {
     "@types/node": "^22.20.0",
+    "@types/pg": "^8.20.0",
     "typescript": "^5.9.3"
   }
 }
