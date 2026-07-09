@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Offline Track Draping — 2 Pass (Cached Geometry)</title>
+    <style>
+      html, body {
+        margin: 0;
+        min-height: 100%;
+        background: #08111f;
+        color: #e6eaf2;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      }
+      main {
+        box-sizing: border-box;
+        max-width: 960px;
+        padding: 24px;
+      }
+      h1 { margin: 0 0 8px; font-size: 24px; }
+      h2 { margin: 20px 0 6px; font-size: 16px; color: #b8c2d4; }
+      p { color: #b8c2d4; line-height: 1.5; }
+      .controls {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        align-items: center;
+      }
+      button {
+        color: #06111f;
+        background: #8fd0ff;
+        border: 0;
+        border-radius: 6px;
+        padding: 9px 14px;
+        font: inherit;
+        font-weight: 650;
+        cursor: pointer;
+      }
+      button:disabled { cursor: not-allowed; opacity: 0.55; }
+      select {
+        color: #e6eaf2;
+        background: rgba(255, 255, 255, 0.08);
+        border: 1px solid rgba(255, 255, 255, 0.2);
+        border-radius: 6px;
+        padding: 8px;
+        font: inherit;
+        min-width: 320px;
+      }
+      #status {
+        margin-top: 16px;
+        white-space: pre-wrap;
+        color: #d7deea;
+        background: rgba(255, 255, 255, 0.06);
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        border-radius: 8px;
+        padding: 12px;
+        min-height: 160px;
+      }
+      #preview {
+        display: block;
+        width: 512px;
+        max-width: 100%;
+        height: 512px;
+        margin-top: 16px;
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        border-radius: 8px;
+        background: #000;
+      }
+      code { color: #8fd0ff; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Offline Track Draping — 2 Pass (Cached Geometry)</h1>
+      <p>
+        Two-pass variant of the offline drape. Pass 1 walks a high-detail
+        <code>LoadRegionPlugin</code> sphere along the track and persists the Google
+        Photorealistic 3D Tiles mesh geometry (GLB chunks) to
+        <code>tools/drape-cache/</code>. Pass 2 reloads that cached geometry and raycasts
+        every track point offline — no further requests to Google.
+      </p>
+
+      <h2>Pass 1 — Capture geometry (requires VITE_GOOGLE_API_KEY)</h2>
+      <div class="controls">
+        <button id="run-capture">Capture high-detail geometry</button>
+      </div>
+
+      <h2>Pass 2 — Drape from cache (offline)</h2>
+      <div class="controls">
+        <select id="manifest-select"></select>
+        <button id="run-drape">Drape from cached geometry</button>
+      </div>
+
+      <div id="status">Ready.</div>
+      <canvas id="preview"></canvas>
+    </main>
+    <script type="module" src="/src/tools/offlineDrape2pass.ts"></script>
+  </body>
+</html>

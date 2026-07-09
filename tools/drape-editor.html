@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Drape Point Editor</title>
+    <style>
+      html, body {
+        margin: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: #08111f;
+        color: #e6eaf2;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      }
+      #app { position: absolute; inset: 0; }
+      #panel {
+        position: absolute;
+        top: 10px;
+        left: 10px;
+        width: 340px;
+        max-width: calc(100vw - 20px);
+        color: #e6eaf2;
+        background: rgba(7, 12, 22, 0.88);
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        border-radius: 8px;
+        padding: 10px;
+        z-index: 10;
+        font-size: 12px;
+        line-height: 1.45;
+      }
+      h1 { margin: 0 0 8px; font-size: 16px; }
+      #status { color: #b8c2d4; margin-bottom: 8px; white-space: pre-wrap; }
+      label { display: block; margin: 8px 0 4px; color: #b8c2d4; }
+      input, select, textarea {
+        box-sizing: border-box;
+        width: 100%;
+        color: #e6eaf2;
+        background: rgba(255, 255, 255, 0.08);
+        border: 1px solid rgba(255, 255, 255, 0.2);
+        border-radius: 4px;
+        padding: 5px 7px;
+        font: inherit;
+      }
+      textarea { min-height: 54px; resize: vertical; }
+      button {
+        color: #06111f;
+        background: #8fd0ff;
+        border: 0;
+        border-radius: 5px;
+        padding: 6px 9px;
+        font: inherit;
+        font-weight: 650;
+        cursor: pointer;
+      }
+      button.secondary { background: #ccd6e3; }
+      button:disabled { cursor: not-allowed; opacity: 0.5; }
+      .row { display: flex; gap: 6px; margin-top: 8px; }
+      .row button { flex: 1; }
+      #selected { display: none; }
+      code { color: #8fd0ff; }
+    </style>
+  </head>
+  <body>
+    <div id="app"></div>
+    <div id="panel">
+      <h1>Drape Point Editor</h1>
+      <div id="status">Loading latest drape run...</div>
+      <div id="selected">
+        <div>Point <code id="point-id"></code></div>
+        <div>Raw: <code id="raw-height"></code> m</div>
+        <div>Effective: <code id="effective-height"></code> m</div>
+        <label for="edited-height">Edited height, metres</label>
+        <input id="edited-height" type="number" step="0.1" />
+        <div class="row">
+          <button id="down-1" type="button">-1m</button>
+          <button id="down-025" type="button">-0.25m</button>
+          <button id="up-025" type="button">+0.25m</button>
+          <button id="up-1" type="button">+1m</button>
+        </div>
+        <label for="point-status">Status</label>
+        <select id="point-status">
+          <option value="auto">auto</option>
+          <option value="edited">edited</option>
+          <option value="needs_review">needs_review</option>
+          <option value="rejected">rejected</option>
+        </select>
+        <label for="point-note">Note</label>
+        <textarea id="point-note"></textarea>
+        <div class="row">
+          <button id="save-point" type="button">Save</button>
+          <button id="revert-point" class="secondary" type="button">Revert</button>
+        </div>
+      </div>
+    </div>
+    <script type="module" src="/src/tools/drapeEditor.ts"></script>
+  </body>
+</html>
