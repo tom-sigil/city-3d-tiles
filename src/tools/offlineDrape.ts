@@ -112,6 +112,10 @@ async function runDrape(): Promise<void> {
   });
 
   const output = buildOutput(source, work, stats);
+  appendStatus('Saving drape run to Postgres...');
+  const saved = await saveDrapeRun(points, output.metadata);
+  appendStatus(`Saved drape run ${saved.runId} with ${saved.points} points.`);
+
   downloadJson(output, 'tracks-draped-manchester-piccadilly.geojson');
   appendStatus(`Done. Draped ${stats.hits}/${stats.total} unique points. Download started.`);
 }
@@ -329,6 +333,37 @@ function buildOutput(
       },
     })),
   };
+}
+
+async function saveDrapeRun(
+  points: WorkPoint[],
+  metadata: Record<string, unknown>,
+): Promise<{ runId: number; points: number }> {
+  const resp = await fetch('/api/drape-runs', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      name: 'Manchester Piccadilly prototype',
+      source: TRACKS_URL,
+      center: { lat: PICCADILLY.lat, lon: PICCADILLY.lon },
+      radiusMetres: PROTOTYPE_RADIUS_M,
+      densifySpacingMetres: DENSIFY_SPACING_M,
+      metadata,
+      points: points.map((point) => ({
+        lon: point.lon,
+        lat: point.lat,
+        drapedHeight: point.drapedHeight,
+        hit: point.drapedHeight != null,
+      })),
+    }),
+  });
+
+  if (!resp.ok) {
+    const text = await resp.text();
+    throw new Error(`save drape run ${resp.status}: ${text}`);
+  }
+
+  return (await resp.json()) as { runId: number; points: number };
 }
 
 function downloadJson(value: unknown, filename: string): void {
