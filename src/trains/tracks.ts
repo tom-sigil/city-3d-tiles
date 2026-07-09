@@ -1,17 +1,26 @@
 import * as THREE from 'three';
+import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
+import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
+import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js';
 import { latLonToEcef, ecefToScene } from './latLongToEcef';
 
 const TRACK_HEIGHT = 5; // metres above terrain
-const LINE_WIDTH_WORLD = 6; // apparent width in metres
+const LINE_WIDTH_PX = 4;
+const TRACK_RENDER_ORDER = 10;
 
 interface GeoJSONLineString {
   type: 'LineString';
   coordinates: number[][];
 }
 
+interface GeoJSONMultiLineString {
+  type: 'MultiLineString';
+  coordinates: number[][][];
+}
+
 interface GeoJSONFeature {
   type: 'Feature';
-  geometry: GeoJSONLineString;
+  geometry: GeoJSONLineString | GeoJSONMultiLineString;
   properties: { elr?: string; track_id?: string };
 }
 
@@ -27,7 +36,8 @@ interface GeoJSONCollection {
  */
 export class TrackOverlay {
   readonly group: THREE.Group;
-  private lineSegments: THREE.LineSegments | null = null;
+  private lineSegments: LineSegments2 | null = null;
+  private material: LineMaterial | null = null;
 
   constructor() {
     this.group = new THREE.Group();
@@ -41,12 +51,11 @@ export class TrackOverlay {
 
     const positions: number[] = [];
     const colours: number[] = [];
-  const palette = makePalette();
-  const colourCache = new Map<string, THREE.Color>();
+    const palette = makePalette();
+    const colourCache = new Map<string, THREE.Color>();
 
     for (const feature of geojson.features) {
-      const coords = feature.geometry.coordinates;
-      if (!coords || coords.length < 2) continue;
+      const lines = getLineStrings(feature.geometry);
 
       const elr = feature.properties.elr || '?';
       let col = colourCache.get(elr);
@@ -55,30 +64,37 @@ export class TrackOverlay {
         colourCache.set(elr, col);
       }
 
-      for (let i = 0; i < coords.length - 1; i++) {
-        const p0 = ecefToScene(latLonToEcef(coords[i][1], coords[i][0]), tilesGroup);
-        const p1 = ecefToScene(latLonToEcef(coords[i + 1][1], coords[i + 1][0]), tilesGroup);
+      for (const coords of lines) {
+        if (coords.length < 2) continue;
 
-        positions.push(p0.x, p0.y + TRACK_HEIGHT, p0.z, p1.x, p1.y + TRACK_HEIGHT, p1.z);
-        colours.push(col.r, col.g, col.b, col.r, col.g, col.b);
+        for (let i = 0; i < coords.length - 1; i++) {
+          const p0 = ecefToScene(latLonToEcef(coords[i][1], coords[i][0]), tilesGroup);
+          const p1 = ecefToScene(latLonToEcef(coords[i + 1][1], coords[i + 1][0]), tilesGroup);
+
+          positions.push(p0.x, p0.y + TRACK_HEIGHT, p0.z, p1.x, p1.y + TRACK_HEIGHT, p1.z);
+          colours.push(col.r, col.g, col.b, col.r, col.g, col.b);
+        }
       }
     }
 
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-    geo.setAttribute('color', new THREE.Float32BufferAttribute(colours, 3));
+    const geo = new LineSegmentsGeometry();
+    geo.setPositions(positions);
+    geo.setColors(colours);
 
-    const mat = new THREE.LineBasicMaterial({
+    const mat = new LineMaterial({
       vertexColors: true,
-      linewidth: LINE_WIDTH_WORLD,
+      linewidth: LINE_WIDTH_PX,
       transparent: true,
-      opacity: 0.85,
-      depthTest: true,
+      opacity: 0.95,
+      depthTest: false,
       depthWrite: false,
     });
+    mat.resolution.set(window.innerWidth, window.innerHeight);
 
-    this.lineSegments = new THREE.LineSegments(geo, mat);
+    this.lineSegments = new LineSegments2(geo, mat);
     this.lineSegments.frustumCulled = false;
+    this.lineSegments.renderOrder = TRACK_RENDER_ORDER;
+    this.material = mat;
     this.group.add(this.lineSegments);
 
     console.log(`[tracks] loaded ${geojson.features.length} segments, ${positions.length / 6} line segments`);
@@ -87,11 +103,21 @@ export class TrackOverlay {
   dispose(): void {
     if (this.lineSegments) {
       this.lineSegments.geometry.dispose();
-      (this.lineSegments.material as THREE.Material).dispose();
+      this.material?.dispose();
       this.group.remove(this.lineSegments);
       this.lineSegments = null;
+      this.material = null;
     }
   }
+
+  setResolution(width: number, height: number): void {
+    this.material?.resolution.set(width, height);
+  }
+}
+
+function getLineStrings(geometry: GeoJSONLineString | GeoJSONMultiLineString): number[][][] {
+  if (geometry.type === 'LineString') return [geometry.coordinates];
+  return geometry.coordinates;
 }
 
 function makePalette(): THREE.Color[] {
