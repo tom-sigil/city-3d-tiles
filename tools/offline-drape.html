@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Offline Track Draping Prototype</title>
+    <style>
+      html, body {
+        margin: 0;
+        min-height: 100%;
+        background: #08111f;
+        color: #e6eaf2;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      }
+      main {
+        box-sizing: border-box;
+        max-width: 960px;
+        padding: 24px;
+      }
+      h1 { margin: 0 0 8px; font-size: 24px; }
+      p { color: #b8c2d4; line-height: 1.5; }
+      button {
+        color: #06111f;
+        background: #8fd0ff;
+        border: 0;
+        border-radius: 6px;
+        padding: 9px 14px;
+        font: inherit;
+        font-weight: 650;
+        cursor: pointer;
+      }
+      button:disabled {
+        cursor: not-allowed;
+        opacity: 0.55;
+      }
+      #status {
+        margin-top: 16px;
+        white-space: pre-wrap;
+        color: #d7deea;
+        background: rgba(255, 255, 255, 0.06);
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        border-radius: 8px;
+        padding: 12px;
+        min-height: 160px;
+      }
+      #preview {
+        display: block;
+        width: 512px;
+        max-width: 100%;
+        height: 512px;
+        margin-top: 16px;
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        border-radius: 8px;
+        background: #000;
+      }
+      code { color: #8fd0ff; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Offline Track Draping Prototype</h1>
+      <p>
+        Processes a Manchester Piccadilly radius from <code>/tracks.geojson</code>, loads Google
+        Photorealistic 3D Tiles in-browser, raycasts track points onto the mesh, and downloads a
+        hybrid GeoJSON where coordinates are <code>[lon, lat, drapedHeight]</code>.
+      </p>
+      <p>
+        This tool does not store Google tile meshes. Confirm your Google Maps Platform terms before
+        storing derived draped heights.
+      </p>
+      <button id="run-drape">Run Manchester Piccadilly Draping</button>
+      <div id="status">Ready.</div>
+      <canvas id="preview"></canvas>
+    </main>
+    <script type="module" src="/src/tools/offlineDrape.ts"></script>
+  </body>
+</html>

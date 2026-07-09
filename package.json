@@ -8,6 +8,7 @@
     "drape:dev": "vite --host 127.0.0.1",
     "db:migrate": "node tools/db-migrate.mjs",
     "tracks:export": "node tools/export-tracks-geojson.mjs",
+    "tracks:export:draped": "node tools/export-draped-tracks-geojson.mjs",
     "tracks:generate": "npm run db:migrate && npm run tracks:export",
     "build": "tsc && vite build",
     "preview": "vite preview",

@@ -361,9 +361,19 @@ function loadTracksOnce() {
   trackLoadStarted = true;
   tilesRenderer.group.updateMatrixWorld(true);
 
-  trackOverlay.load('/tracks.geojson', tilesRenderer.group, CITY_DEG.height).catch((e) => {
+  loadTrackLayer().catch((e) => {
     console.warn('[tracks] failed to load', e);
   });
+}
+
+async function loadTrackLayer() {
+  try {
+    await trackOverlay.load('/tracks-draped.geojson', tilesRenderer.group, CITY_DEG.height);
+    console.log('[tracks] using precomputed draped track layer', trackOverlay.drapeStats);
+  } catch (e) {
+    console.warn('[tracks] precomputed draped layer unavailable; falling back to raw tracks', e);
+    await trackOverlay.load('/tracks.geojson', tilesRenderer.group, CITY_DEG.height);
+  }
 }
 
 const feedStatusEl = document.getElementById('feed-status');

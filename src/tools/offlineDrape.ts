@@ -17,7 +17,7 @@ const TRACKS_URL = '/tracks.geojson';
 
 const PICCADILLY = { lat: 53.4774, lon: -2.2309, height: 50 };
 const PROTOTYPE_RADIUS_M = 1800;
-const DENSIFY_SPACING_M = 10;
+const DENSIFY_SPACING_M = 50;
 const TRACK_OFFSET_M = 2;
 const RAY_HEIGHT_M = 300;
 const RAY_FAR_M = 700;

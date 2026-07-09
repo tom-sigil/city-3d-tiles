@@ -36,6 +36,14 @@ interface TrackSegment {
   colour: THREE.Color;
 }
 
+interface TrackStats {
+  queued: number;
+  draped: number;
+  precomputed: number;
+  points: number;
+  segments: number;
+}
+
 /**
  * Loads track centre line GeoJSON and renders the lines as Three.js
  * LineSegments positioned in the scene's local frame (ECEF → reoriented).
@@ -48,6 +56,7 @@ export class TrackOverlay {
   private points: DrapedPoint[] = [];
   private segments: TrackSegment[] = [];
   private draper = new TrackDraper(this.points);
+  private precomputedPointCount = 0;
 
   constructor() {
     this.group = new THREE.Group();
@@ -65,18 +74,35 @@ export class TrackOverlay {
     const colourCache = new Map<string, THREE.Color>();
     const pointCache = new Map<string, DrapedPoint>();
 
-    const getPoint = (lon: number, lat: number) => {
+    const getPoint = (coord: number[]) => {
+      const lon = coord[0];
+      const lat = coord[1];
+      const height = coord[2];
+      const hasPrecomputedHeight = Number.isFinite(height);
       const key = `${lon.toFixed(7)},${lat.toFixed(7)}`;
       let point = pointCache.get(key);
       if (!point) {
+        const pos = ecefToScene(
+          latLonToEcef(lat, lon, hasPrecomputedHeight ? height : baseHeight + TRACK_HEIGHT),
+          tilesGroup,
+        );
         point = {
-          approx: ecefToScene(latLonToEcef(lat, lon, baseHeight + TRACK_HEIGHT), tilesGroup),
-          draped: null,
+          approx: pos,
+          draped: hasPrecomputedHeight ? pos.clone() : null,
           queued: false,
         };
         pointCache.set(key, point);
         this.points.push(point);
-        this.draper.queuePoint(point);
+        if (hasPrecomputedHeight) {
+          this.precomputedPointCount++;
+        } else {
+          this.draper.queuePoint(point);
+        }
+      } else if (hasPrecomputedHeight && !point.draped) {
+        point.approx.copy(ecefToScene(latLonToEcef(lat, lon, height), tilesGroup));
+        point.draped = point.approx.clone();
+        point.queued = false;
+        this.precomputedPointCount++;
       }
       return point;
     };
@@ -96,8 +122,8 @@ export class TrackOverlay {
 
         for (let i = 0; i < coords.length - 1; i++) {
           this.segments.push({
-            start: getPoint(coords[i][0], coords[i][1]),
-            end: getPoint(coords[i + 1][0], coords[i + 1][1]),
+            start: getPoint(coords[i]),
+            end: getPoint(coords[i + 1]),
             colour: col,
           });
         }
@@ -146,13 +172,14 @@ export class TrackOverlay {
     this.points = [];
     this.segments = [];
     this.draper = new TrackDraper(this.points);
+    this.precomputedPointCount = 0;
   }
 
   setResolution(width: number, height: number): void {
     this.material?.resolution.set(width, height);
   }
 
-  get drapeStats(): { queued: number; draped: number; points: number; segments: number } {
+  get drapeStats(): TrackStats {
     let draped = 0;
     for (const point of this.points) {
       if (point.draped) draped++;
@@ -161,6 +188,7 @@ export class TrackOverlay {
     return {
       queued: this.draper.queuedCount,
       draped,
+      precomputed: this.precomputedPointCount,
       points: this.points.length,
       segments: this.segments.length,
     };
