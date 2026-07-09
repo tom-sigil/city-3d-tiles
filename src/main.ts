@@ -228,7 +228,7 @@ function loadTracksOnce() {
   trackLoadStarted = true;
   tilesRenderer.group.updateMatrixWorld(true);
 
-  trackOverlay.load('/tracks.geojson', tilesRenderer.group).catch((e) => {
+  trackOverlay.load('/tracks.geojson', tilesRenderer.group, CITY_DEG.height).catch((e) => {
     console.warn('[tracks] failed to load', e);
   });
 }

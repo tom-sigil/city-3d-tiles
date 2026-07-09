@@ -4,7 +4,7 @@ import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js';
 import { latLonToEcef, ecefToScene } from './latLongToEcef';
 
-const TRACK_HEIGHT = 5; // metres above terrain
+const TRACK_HEIGHT = 5; // metres above the layer's base height
 const LINE_WIDTH_PX = 4;
 const TRACK_RENDER_ORDER = 10;
 
@@ -44,7 +44,7 @@ export class TrackOverlay {
     this.group.name = 'track-overlay';
   }
 
-  async load(url: string, tilesGroup: THREE.Object3D): Promise<void> {
+  async load(url: string, tilesGroup: THREE.Object3D, baseHeight = 0): Promise<void> {
     const resp = await fetch(url);
     if (!resp.ok) throw new Error(`tracks fetch ${resp.status}`);
     const geojson = (await resp.json()) as GeoJSONCollection;
@@ -68,10 +68,13 @@ export class TrackOverlay {
         if (coords.length < 2) continue;
 
         for (let i = 0; i < coords.length - 1; i++) {
-          const p0 = ecefToScene(latLonToEcef(coords[i][1], coords[i][0]), tilesGroup);
-          const p1 = ecefToScene(latLonToEcef(coords[i + 1][1], coords[i + 1][0]), tilesGroup);
+          const p0 = ecefToScene(latLonToEcef(coords[i][1], coords[i][0], baseHeight + TRACK_HEIGHT), tilesGroup);
+          const p1 = ecefToScene(
+            latLonToEcef(coords[i + 1][1], coords[i + 1][0], baseHeight + TRACK_HEIGHT),
+            tilesGroup,
+          );
 
-          positions.push(p0.x, p0.y + TRACK_HEIGHT, p0.z, p1.x, p1.y + TRACK_HEIGHT, p1.z);
+          positions.push(p0.x, p0.y, p0.z, p1.x, p1.y, p1.z);
           colours.push(col.r, col.g, col.b, col.r, col.g, col.b);
         }
       }
@@ -86,7 +89,7 @@ export class TrackOverlay {
       linewidth: LINE_WIDTH_PX,
       transparent: true,
       opacity: 0.95,
-      depthTest: false,
+      depthTest: true,
       depthWrite: false,
     });
     mat.resolution.set(window.innerWidth, window.innerHeight);
