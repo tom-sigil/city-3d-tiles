@@ -5,6 +5,9 @@
   "type": "module",
   "scripts": {
     "build": "tsc -p tsconfig.json",
+    "docker:build": "docker build -t europe-west4-docker.pkg.dev/sigil-project/sigil/rail-push:latest .",
+    "docker:push": "docker push europe-west4-docker.pkg.dev/sigil-project/sigil/rail-push:latest",
+    "docker:publish": "npm run docker:build && npm run docker:push",
     "start": "npm run build && node dist/server.js",
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
