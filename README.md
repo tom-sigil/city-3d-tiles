@@ -15,10 +15,15 @@ cd city-3d-tiles
 npm install
 cp .env.example .env
 # edit .env and paste your key after VITE_GOOGLE_API_KEY=
+npm run tile-proxy:start
 npm run dev
 ```
 
 Open the printed `http://localhost:5173` URL. Drag to orbit, scroll to zoom, right-drag to pan.
+
+The viewer now requests Google 3D Tiles through the local `tile-proxy` service at `http://127.0.0.1:8090`, which forwards cache misses to Google using a server-side API key.
+
+If the proxy port is already occupied, `tile-proxy:start` now exits with a clear error. You can confirm the live proxy session state with `npm run tile-proxy:status`.
 
 ## PostGIS in Docker (for loading the GeoPackage)
 

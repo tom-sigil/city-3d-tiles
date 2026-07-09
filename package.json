@@ -6,6 +6,9 @@
   "scripts": {
     "dev": "vite",
     "drape:dev": "vite --host 127.0.0.1",
+    "tile-proxy:start": "npm --prefix tile-proxy start",
+    "tile-proxy:status": "curl -fsS http://127.0.0.1:8090/api/google-tiles/_status",
+    "tile-proxy:typecheck": "npm --prefix tile-proxy run typecheck",
     "db:migrate": "node tools/db-migrate.mjs",
     "tracks:export": "node tools/export-tracks-geojson.mjs",
     "tracks:export:draped": "node tools/export-draped-tracks-geojson.mjs",

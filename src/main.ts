@@ -1,7 +1,6 @@
 import * as THREE from 'three';
 import { TilesRenderer } from '3d-tiles-renderer';
 import {
-  GoogleCloudAuthPlugin,
   ReorientationPlugin,
 } from '3d-tiles-renderer/plugins';
 
@@ -12,8 +11,7 @@ declare global {
   }
 }
 
-const GOOGLE_API_KEY = import.meta.env.VITE_GOOGLE_API_KEY as string | undefined;
-const TILESET_URL = 'https://tile.googleapis.com/v1/3dtiles/root.json';
+const TILESET_URL = '/api/google-tiles/root.json';
 
 // City to frame at the origin. Edit as needed (values in DEGREES).
 const CITY_DEG = { lat: 53.421212, lon: -2.325133, height: 50 }; // M33 7SG (Sale)
@@ -51,21 +49,6 @@ app.appendChild(renderer.domElement);
 
 // ---- 3D Tiles --------------------------------------------------------------
 const tilesRenderer = new TilesRenderer(TILESET_URL);
-
-if (GOOGLE_API_KEY) {
-  tilesRenderer.registerPlugin(
-    new GoogleCloudAuthPlugin({
-      apiToken: GOOGLE_API_KEY,
-      useRecommendedSettings: true,
-      autoRefreshToken: true,
-    }),
-  );
-} else {
-  console.warn(
-    'VITE_GOOGLE_API_KEY is not set. Requests to tile.googleapis.com will 403. ' +
-      'See .env.example.',
-  );
-}
 
 // Reorient the ECEF tileset so the chosen city sits at the origin with +Y up.
 tilesRenderer.registerPlugin(

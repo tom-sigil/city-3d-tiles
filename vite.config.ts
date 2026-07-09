@@ -6,12 +6,19 @@ import path from 'node:path';
 const { Pool } = pg;
 const DATABASE_URL = process.env.DATABASE_URL ?? 'postgresql://city_tiles:city_tiles@localhost:5432/city_tiles';
 const DRAPE_CACHE_DIR = path.resolve(process.cwd(), 'tools/drape-cache');
+const TILE_PROXY_ORIGIN = process.env.TILE_PROXY_ORIGIN ?? 'http://127.0.0.1:8090';
 
 export default defineConfig({
   plugins: [drapeApiPlugin(), drapeCachePlugin()],
   server: {
     port: 5173,
     open: true,
+    proxy: {
+      '/api/google-tiles': {
+        target: TILE_PROXY_ORIGIN,
+        changeOrigin: true,
+      },
+    },
   },
   build: {
     rollupOptions: {
@@ -20,6 +27,7 @@ export default defineConfig({
         offlineDrape: 'tools/offline-drape.html',
         offlineDrape2pass: 'tools/offline-drape-2pass.html',
         drapeEditor: 'tools/drape-editor.html',
+        chunkViewer: 'tools/chunk-viewer.html',
       },
     },
   },

@@ -139,3 +139,17 @@ npm run tracks:export:draped
 
 Re-running the drape pass does not contact Google; only Pass 1 does. Confirm
 your Google Maps Platform terms before persisting derived mesh geometry.
+
+## Chunk Viewer
+
+Inspect the captured geometry without running the drape. Run the dev server and open:
+
+```text
+http://127.0.0.1:5173/tools/chunk-viewer.html
+```
+
+The viewer lists every run in `tools/drape-cache/`, loads all chunk GLBs for the
+selected run into a plain Three.js scene (no Google auth, no network beyond the
+local cache API), frames the camera to the geometry bounds, and optionally
+overlays the manifest's track points. Use it to verify a capture before spending
+a drape pass on it.
