@@ -12,6 +12,7 @@ declare global {
 }
 
 const TILE_CACHE_ONLY_STORAGE_KEY = 'city-3d-tiles.tileCacheOnly.v1';
+const TILE_CACHE_HOLD_STORAGE_KEY = 'city-3d-tiles.tileCacheHold.v1';
 const TILESET_URL = '/api/google-tiles/root.json';
 
 // City to frame at the origin. Edit as needed (values in DEGREES).
@@ -27,6 +28,7 @@ const tileStats = document.getElementById('tile-stats')!;
 const googleLayerToggle = document.getElementById('google-layer-toggle') as HTMLInputElement;
 const trackLayerToggle = document.getElementById('track-layer-toggle') as HTMLInputElement;
 const tileCacheOnlyToggle = document.getElementById('tile-cache-only-toggle') as HTMLInputElement;
+const tileCacheHoldToggle = document.getElementById('tile-cache-hold-toggle') as HTMLInputElement;
 const locationSearchEl = document.getElementById('location-search')!;
 const locationSearchInput = document.getElementById('location-search-input') as HTMLInputElement;
 const locationResultsEl = document.getElementById('location-results')!;
@@ -50,6 +52,7 @@ renderer.outputColorSpace = THREE.SRGBColorSpace;
 app.appendChild(renderer.domElement);
 
 let tileCacheOnly = localStorage.getItem(TILE_CACHE_ONLY_STORAGE_KEY) === '1';
+let tileCacheHold = localStorage.getItem(TILE_CACHE_HOLD_STORAGE_KEY) === '1';
 
 // ---- 3D Tiles --------------------------------------------------------------
 const tilesRenderer = new TilesRenderer(TILESET_URL);
@@ -61,11 +64,22 @@ tilesRenderer.registerPlugin(
 tilesRenderer.registerPlugin({
   name: 'tile-cache-only-toggle',
   preprocessURL(url: string) {
-    if (!tileCacheOnly) return url;
+    if (!tileCacheOnly && !tileCacheHold) return url;
 
     const parsed = new URL(url, window.location.href);
     if (!parsed.pathname.startsWith('/api/google-tiles')) return url;
-    parsed.searchParams.set('cacheOnly', '1');
+    if (tileCacheOnly) {
+      parsed.searchParams.set('cacheOnly', '1');
+    } else {
+      parsed.searchParams.delete('cacheOnly');
+    }
+
+    if (tileCacheHold) {
+      parsed.searchParams.set('cacheHold', '1');
+    } else {
+      parsed.searchParams.delete('cacheHold');
+    }
+
     return parsed.toString();
   },
 });
@@ -80,6 +94,12 @@ tileCacheOnlyToggle.checked = tileCacheOnly;
 tileCacheOnlyToggle.addEventListener('change', () => {
   tileCacheOnly = tileCacheOnlyToggle.checked;
   localStorage.setItem(TILE_CACHE_ONLY_STORAGE_KEY, tileCacheOnly ? '1' : '0');
+});
+
+tileCacheHoldToggle.checked = tileCacheHold;
+tileCacheHoldToggle.addEventListener('change', () => {
+  tileCacheHold = tileCacheHoldToggle.checked;
+  localStorage.setItem(TILE_CACHE_HOLD_STORAGE_KEY, tileCacheHold ? '1' : '0');
 });
 
 googleLayerToggle.addEventListener('change', () => {

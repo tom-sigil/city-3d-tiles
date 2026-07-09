@@ -119,12 +119,21 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
 
   const upstreamPath = normalizeUpstreamPath(requestUrl.pathname.slice(TILE_PREFIX.length));
   const cacheOnly = requestUrl.searchParams.get('cacheOnly') === '1';
+  const cacheHold = requestUrl.searchParams.get('cacheHold') === '1';
   if (upstreamPath.endsWith('.glb')) {
     const sourceKey = getSourceKey(upstreamPath, requestUrl.searchParams);
     const cachedAsset = await findSubstitutionBySourceKey(sourceKey);
     if (cachedAsset) {
       console.info(new Date().toISOString(), '[tile-proxy] cache hit -> local glb', sourceKey);
       await serveSubstitutionAsset(req, res, cachedAsset);
+      return;
+    }
+
+    if (cacheHold) {
+      console.info(new Date().toISOString(), '[tile-proxy] cache miss -> hold', sourceKey);
+      res.setHeader('Content-Type', 'application/octet-stream');
+      res.setHeader('Cache-Control', 'no-store');
+      setCorsHeaders(res);
       return;
     }
 
@@ -138,7 +147,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
   const upstreamUrl = new URL(`${UPSTREAM_BASE_PATH}${upstreamPath}`, UPSTREAM_ORIGIN);
 
   for (const [key, value] of requestUrl.searchParams.entries()) {
-    if (key === 'key' || key === 'cacheOnly') continue;
+    if (key === 'key' || key === 'cacheOnly' || key === 'cacheHold') continue;
     upstreamUrl.searchParams.append(key, value);
   }
   upstreamUrl.searchParams.set('key', GOOGLE_API_KEY);
