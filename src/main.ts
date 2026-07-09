@@ -11,6 +11,7 @@ declare global {
   }
 }
 
+const TILE_CACHE_ONLY_STORAGE_KEY = 'city-3d-tiles.tileCacheOnly.v1';
 const TILESET_URL = '/api/google-tiles/root.json';
 
 // City to frame at the origin. Edit as needed (values in DEGREES).
@@ -25,6 +26,7 @@ const app = document.getElementById('app')!;
 const tileStats = document.getElementById('tile-stats')!;
 const googleLayerToggle = document.getElementById('google-layer-toggle') as HTMLInputElement;
 const trackLayerToggle = document.getElementById('track-layer-toggle') as HTMLInputElement;
+const tileCacheOnlyToggle = document.getElementById('tile-cache-only-toggle') as HTMLInputElement;
 const locationSearchEl = document.getElementById('location-search')!;
 const locationSearchInput = document.getElementById('location-search-input') as HTMLInputElement;
 const locationResultsEl = document.getElementById('location-results')!;
@@ -47,6 +49,8 @@ renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 app.appendChild(renderer.domElement);
 
+let tileCacheOnly = localStorage.getItem(TILE_CACHE_ONLY_STORAGE_KEY) === '1';
+
 // ---- 3D Tiles --------------------------------------------------------------
 const tilesRenderer = new TilesRenderer(TILESET_URL);
 
@@ -54,12 +58,29 @@ const tilesRenderer = new TilesRenderer(TILESET_URL);
 tilesRenderer.registerPlugin(
   new ReorientationPlugin({ lat: CITY.lat, lon: CITY.lon, height: CITY.height, recenter: true }),
 );
+tilesRenderer.registerPlugin({
+  name: 'tile-cache-only-toggle',
+  preprocessURL(url: string) {
+    if (!tileCacheOnly) return url;
+
+    const parsed = new URL(url, window.location.href);
+    if (!parsed.pathname.startsWith('/api/google-tiles')) return url;
+    parsed.searchParams.set('cacheOnly', '1');
+    return parsed.toString();
+  },
+});
 
 tilesRenderer.setCamera(camera);
 tilesRenderer.setResolutionFromRenderer(camera, renderer);
 scene.add(tilesRenderer.group);
 window.__tilesRenderer = tilesRenderer;
 window.__THREE = THREE;
+
+tileCacheOnlyToggle.checked = tileCacheOnly;
+tileCacheOnlyToggle.addEventListener('change', () => {
+  tileCacheOnly = tileCacheOnlyToggle.checked;
+  localStorage.setItem(TILE_CACHE_ONLY_STORAGE_KEY, tileCacheOnly ? '1' : '0');
+});
 
 googleLayerToggle.addEventListener('change', () => {
   cancelDoubleClickAnimation();

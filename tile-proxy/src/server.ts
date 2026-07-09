@@ -118,6 +118,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
   }
 
   const upstreamPath = normalizeUpstreamPath(requestUrl.pathname.slice(TILE_PREFIX.length));
+  const cacheOnly = requestUrl.searchParams.get('cacheOnly') === '1';
   if (upstreamPath.endsWith('.glb')) {
     const sourceKey = getSourceKey(upstreamPath, requestUrl.searchParams);
     const cachedAsset = await findSubstitutionBySourceKey(sourceKey);
@@ -126,30 +127,23 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
       await serveSubstitutionAsset(req, res, cachedAsset);
       return;
     }
+
+    if (cacheOnly) {
+      console.info(new Date().toISOString(), '[tile-proxy] cache miss -> 404', sourceKey);
+      sendJson(res, 404, { error: 'Cached GLB asset not found', sourceKey });
+      return;
+    }
   }
 
   const upstreamUrl = new URL(`${UPSTREAM_BASE_PATH}${upstreamPath}`, UPSTREAM_ORIGIN);
-  const hadIncomingSession = requestUrl.searchParams.has('session');
-  let injectedSession = false;
 
   for (const [key, value] of requestUrl.searchParams.entries()) {
-    if (key === 'key') continue;
+    if (key === 'key' || key === 'cacheOnly') continue;
     upstreamUrl.searchParams.append(key, value);
   }
   upstreamUrl.searchParams.set('key', GOOGLE_API_KEY);
   if (upstreamPath !== '/root.json' && !upstreamUrl.searchParams.has('session') && currentSession) {
     upstreamUrl.searchParams.set('session', currentSession);
-    injectedSession = true;
-  }
-
-  if (upstreamPath.endsWith('.glb')) {
-    console.info(
-      new Date().toISOString(),
-      '[tile-proxy] cache miss -> google',
-      upstreamUrl.pathname,
-      `incomingSession=${hadIncomingSession}`,
-      `injectedSession=${injectedSession}`,
-    );
   }
 
   let upstreamResponse = await fetchUpstream(req, upstreamUrl);
@@ -227,35 +221,36 @@ function copyResponseHeaders(response: Response, res: ServerResponse): void {
 
 async function rewriteTileJson(body: string, requestUrl: URL): Promise<string> {
   const proxyBase = `${requestUrl.origin}${TILE_PREFIX}`;
+  const cacheOnly = requestUrl.searchParams.get('cacheOnly') === '1';
   try {
     const parsed = JSON.parse(body) as unknown;
-    await rewriteTilesetJson(parsed, proxyBase);
+    await rewriteTilesetJson(parsed, proxyBase, cacheOnly);
     return JSON.stringify(parsed);
   } catch {
     return body
       .replaceAll(`${UPSTREAM_ORIGIN}${UPSTREAM_BASE_PATH}`, proxyBase)
       .replaceAll(`${UPSTREAM_BASE_PATH}/`, `${TILE_PREFIX}/`)
       .replace(/(["'])https:\/\/tile\.googleapis\.com\/v1\/3dtiles\/([^"']+)\1/g, (_m, quote, rel) => {
-        return `${quote}${proxyBase}/${rel}${quote}`;
+        return `${quote}${appendCacheOnlyParam(`${proxyBase}/${rel}`, cacheOnly)}${quote}`;
       });
   }
 }
 
-async function rewriteTilesetJson(value: unknown, proxyBase: string): Promise<void> {
+async function rewriteTilesetJson(value: unknown, proxyBase: string, cacheOnly: boolean): Promise<void> {
   if (!isRecord(value)) {
     return;
   }
 
   const root = isRecord(value.root) ? value.root : null;
   if (root) {
-    await rewriteTileNode(root, proxyBase);
+    await rewriteTileNode(root, proxyBase, cacheOnly);
     return;
   }
 
-  await rewriteJsonUris(value, proxyBase);
+  await rewriteJsonUris(value, proxyBase, cacheOnly);
 }
 
-async function rewriteTileNode(tile: Record<string, unknown>, proxyBase: string): Promise<void> {
+async function rewriteTileNode(tile: Record<string, unknown>, proxyBase: string, cacheOnly: boolean): Promise<void> {
   const substitution = await findSubstitutionForTile(tile);
   if (substitution && isRecord(tile.content) && typeof tile.content.uri === 'string') {
     tile.content.uri = `${proxyBase}/_local-glb/${encodeURIComponent(substitution.id)}`;
@@ -263,36 +258,36 @@ async function rewriteTileNode(tile: Record<string, unknown>, proxyBase: string)
     console.info(new Date().toISOString(), '[tile-proxy] substituted tile content', substitution.id);
   } else {
     registerTileMetadataForFutureGlbCaching(tile);
-    await rewriteTileContentUris(tile, proxyBase);
+    await rewriteTileContentUris(tile, proxyBase, cacheOnly);
   }
 
   const children = tile.children;
   if (Array.isArray(children)) {
     for (const child of children) {
-      if (isRecord(child)) await rewriteTileNode(child, proxyBase);
+      if (isRecord(child)) await rewriteTileNode(child, proxyBase, cacheOnly);
     }
   }
 }
 
-async function rewriteTileContentUris(tile: Record<string, unknown>, proxyBase: string): Promise<void> {
+async function rewriteTileContentUris(tile: Record<string, unknown>, proxyBase: string, cacheOnly: boolean): Promise<void> {
   const content = tile.content;
   if (isRecord(content) && typeof content.uri === 'string') {
-    content.uri = rewriteTileUri(content.uri, proxyBase);
+    content.uri = rewriteTileUri(content.uri, proxyBase, cacheOnly);
   }
 
   const contents = tile.contents;
   if (Array.isArray(contents)) {
     for (const entry of contents) {
       if (isRecord(entry) && typeof entry.uri === 'string') {
-        entry.uri = rewriteTileUri(entry.uri, proxyBase);
+        entry.uri = rewriteTileUri(entry.uri, proxyBase, cacheOnly);
       }
     }
   }
 }
 
-async function rewriteJsonUris(value: unknown, proxyBase: string): Promise<void> {
+async function rewriteJsonUris(value: unknown, proxyBase: string, cacheOnly: boolean): Promise<void> {
   if (Array.isArray(value)) {
-    for (const entry of value) await rewriteJsonUris(entry, proxyBase);
+    for (const entry of value) await rewriteJsonUris(entry, proxyBase, cacheOnly);
     return;
   }
 
@@ -300,23 +295,30 @@ async function rewriteJsonUris(value: unknown, proxyBase: string): Promise<void>
 
   for (const [key, entry] of Object.entries(value)) {
     if (key === 'uri' && typeof entry === 'string') {
-      value[key] = rewriteTileUri(entry, proxyBase);
+      value[key] = rewriteTileUri(entry, proxyBase, cacheOnly);
       continue;
     }
-    await rewriteJsonUris(entry, proxyBase);
+    await rewriteJsonUris(entry, proxyBase, cacheOnly);
   }
 }
 
-function rewriteTileUri(uri: string, proxyBase: string): string {
+function rewriteTileUri(uri: string, proxyBase: string, cacheOnly: boolean): string {
   try {
     const parsed = new URL(uri, `${UPSTREAM_ORIGIN}${UPSTREAM_BASE_PATH}/`);
     if (parsed.origin !== UPSTREAM_ORIGIN || !parsed.pathname.startsWith(UPSTREAM_BASE_PATH)) {
       return uri;
     }
-    return `${proxyBase}${parsed.pathname.slice(UPSTREAM_BASE_PATH.length)}${parsed.search}`;
+    return appendCacheOnlyParam(`${proxyBase}${parsed.pathname.slice(UPSTREAM_BASE_PATH.length)}${parsed.search}`, cacheOnly);
   } catch {
     return uri;
   }
+}
+
+function appendCacheOnlyParam(uri: string, cacheOnly: boolean): string {
+  if (!cacheOnly) return uri;
+
+  const separator = uri.includes('?') ? '&' : '?';
+  return `${uri}${separator}cacheOnly=1`;
 }
 
 function registerTileMetadataForFutureGlbCaching(tile: Record<string, unknown>): void {
