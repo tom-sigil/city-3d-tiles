@@ -1,7 +1,8 @@
-// Network Rail MOVEMENT feed proxy.
+// Network Rail feed proxy.
 //
 // Holds Network Rail credentials server-side, connects to Network Rail's STOMP
-// broker over raw TCP (port 61618), subscribes to the TRAIN_MVT_ALL_TOC topic
+// broker over raw TCP (port 61618), subscribes to the TRAIN_MVT_ALL_TOC and
+// TD_ALL_SIG_AREA topics.
 //
 // Env (read from proxy/.env or the environment):
 //   NR_USER       Network Rail Open Data username
@@ -10,9 +11,12 @@
 
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
+import { WriteStream, createWriteStream } from 'node:fs';
+import { mkdir, unlink } from 'node:fs/promises';
 import net from 'node:net';
 import WebSocket, { WebSocketServer } from 'ws';
+import { Storage } from '@google-cloud/storage';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -39,12 +43,22 @@ interface MovementMessage {
   train_terminated?: unknown;
 }
 
+interface TopicLogState {
+  topic: string;
+  createdAt: Date;
+  filePath: string;
+  stream: WriteStream;
+  bytesWritten: number;
+  queue: Promise<void>;
+}
+
 type JsonRecord = Record<string, unknown>;
 
 // Load .env if present (no dependency on dotenv at runtime if absent).
 try {
   const { config } = await import('dotenv');
   config({ path: join(__dirname, '.env') });
+  config({ path: join(__dirname, '..', '.env') });
 } catch {
   // dotenv optional; env may already be set.
 }
@@ -59,12 +73,105 @@ const STOMP_PORT = Number(process.env.STOMP_PORT ?? 61618);
 // sent on SUBSCRIBE for compatibility but the broker echoes the bare name back
 // in MESSAGE headers. We subscribe with the bare name to match.
 const TOPIC_MVT = 'TRAIN_MVT_ALL_TOC';
+const TOPIC_TD = 'TD_ALL_SIG_AREA';
+const LOG_ROTATE_BYTES = 20 * 1024 * 1024;
+const LOG_DIR = join(__dirname, 'logs');
+const LOG_BUCKET = 'sigil-rail';
+const storage = new Storage();
+const bucket = storage.bucket(LOG_BUCKET);
 
 const log = (...args: unknown[]) => console.log(new Date().toISOString(), '[proxy]', ...args);
 const warn = (...args: unknown[]) => console.warn(new Date().toISOString(), '[proxy]', ...args);
+const topicLogs = new Map<string, TopicLogState>();
 
 function toError(error: unknown): Error {
   return error instanceof Error ? error : new Error(String(error));
+}
+
+function fileNameForTopic(createdAt: Date): string {
+  return `${createdAt.toISOString()}.ndjson`;
+}
+
+async function writeChunk(stream: WriteStream, chunk: string): Promise<void> {
+  await new Promise<void>((resolve, reject) => {
+    stream.write(chunk, (error) => {
+      if (error) {
+        reject(error);
+        return;
+      }
+
+      resolve();
+    });
+  });
+}
+
+async function closeStream(stream: WriteStream): Promise<void> {
+  await new Promise<void>((resolve, reject) => {
+    stream.end((error?: Error | null) => {
+      if (error) {
+        reject(error);
+        return;
+      }
+
+      resolve();
+    });
+  });
+}
+
+async function openTopicLog(topic: string): Promise<TopicLogState> {
+  const existing = topicLogs.get(topic);
+  if (existing) return existing;
+
+  const createdAt = new Date();
+  const topicDir = join(LOG_DIR, topic);
+  await mkdir(topicDir, { recursive: true });
+  const filePath = join(topicDir, fileNameForTopic(createdAt));
+  const state: TopicLogState = {
+    topic,
+    createdAt,
+    filePath,
+    stream: createWriteStream(filePath, { flags: 'a' }),
+    bytesWritten: 0,
+    queue: Promise.resolve(),
+  };
+  topicLogs.set(topic, state);
+  return state;
+}
+
+async function uploadTopicLog(filePath: string, topic: string): Promise<void> {
+  const destination = `${topic}/${basename(filePath)}`;
+  await bucket.upload(filePath, { destination });
+  await unlink(filePath);
+  log(`uploaded ${destination} to gs://${LOG_BUCKET}`);
+}
+
+async function rotateTopicLog(topic: string): Promise<void> {
+  const state = topicLogs.get(topic);
+  if (!state) return;
+
+  topicLogs.delete(topic);
+  await closeStream(state.stream);
+  await uploadTopicLog(state.filePath, topic);
+}
+
+async function writeTopicLog(topic: string, body: string, _headers: FrameHeaders): Promise<void> {
+  const state = await openTopicLog(topic);
+  const line = `${body}\n`;
+
+  state.queue = state.queue.then(async () => {
+    await writeChunk(state.stream, line);
+    state.bytesWritten += Buffer.byteLength(line);
+    if (state.bytesWritten >= LOG_ROTATE_BYTES) {
+      await rotateTopicLog(topic);
+    }
+  });
+
+  await state.queue;
+}
+
+async function flushTopicLogs(): Promise<void> {
+  const topics = Array.from(topicLogs.keys());
+  await Promise.all(topics.map((topic) => rotateTopicLog(topic)));
 }
 
 function isRecord(value: unknown): value is JsonRecord {
@@ -109,6 +216,7 @@ class StompClient {
   private buf = Buffer.alloc(0);
   private resolveConnect?: (client: StompClient) => void;
   private rejectConnect?: (error: Error) => void;
+  private heartbeatTimer: NodeJS.Timeout | null = null;
 
   constructor({ host, port, login, passcode, onConnect, onMessage, onError, onClose }: StompClientOptions) {
     this.host = host;
@@ -141,11 +249,13 @@ class StompClient {
       });
       sock.on('data', (chunk: Buffer) => this.onData(chunk));
       sock.on('error', (error) => {
+        this.stopHeartbeat();
         const stompError = toError(error);
         this.onError(stompError);
         reject(stompError);
       });
       sock.on('close', () => {
+        this.stopHeartbeat();
         this.onClose();
       });
       sock.on('timeout', () => {
@@ -189,12 +299,41 @@ class StompClient {
   }
 
   close(): void {
+    this.stopHeartbeat();
     try {
       this.sock?.write(['DISCONNECT', '', '\0'].join('\n'));
     } catch {
       // Best-effort disconnect during shutdown.
     }
     this.sock?.destroy();
+  }
+
+  private startHeartbeat(headers: FrameHeaders): void {
+    this.stopHeartbeat();
+
+    const [, serverIncoming = '0'] = (headers['heart-beat'] ?? '0,0').split(',');
+    const clientOutgoing = 10000;
+    const serverRequestedIncoming = Number(serverIncoming);
+    if (!Number.isFinite(serverRequestedIncoming) || serverRequestedIncoming <= 0) {
+      return;
+    }
+
+    const intervalMs = Math.max(clientOutgoing, serverRequestedIncoming);
+    this.heartbeatTimer = setInterval(() => {
+      try {
+        this.sock?.write('\n');
+      } catch (error) {
+        this.stopHeartbeat();
+        this.onError(toError(error));
+      }
+    }, intervalMs);
+  }
+
+  private stopHeartbeat(): void {
+    if (this.heartbeatTimer) {
+      clearInterval(this.heartbeatTimer);
+      this.heartbeatTimer = null;
+    }
   }
 
   private onData(chunk: Buffer): void {
@@ -244,12 +383,14 @@ class StompClient {
 
     if (command === 'CONNECTED') {
       log(`STOMP CONNECTED (server: ${headers.server ?? '?'})`);
+      this.startHeartbeat(headers);
       this.onConnect(headers);
       this.resolveConnect?.(this);
       return;
     }
 
     if (command === 'ERROR') {
+      this.stopHeartbeat();
       warn('STOMP ERROR:', headers.message, body.slice(0, 200));
       const stompError = new Error(headers.message ?? 'stomp error');
       this.onError(stompError);
@@ -332,14 +473,23 @@ async function runStompLoop(onMvt: (message: MovementMessage) => void): Promise<
       });
 
       await client.connect();
-      client.subscribe(TOPIC_MVT, (body) => {
+      client.subscribe(TOPIC_MVT, (body, headers) => {
         try {
+          void writeTopicLog(TOPIC_MVT, body, headers).catch((error) => {
+            warn('topic log write error:', TOPIC_MVT, toError(error).message);
+          });
+
           for (const message of parseMvtBody(body)) {
             onMvt(message);
           }
         } catch (error) {
           warn('mvt parse error:', toError(error).message);
         }
+      });
+      client.subscribe(TOPIC_TD, (body, headers) => {
+        void writeTopicLog(TOPIC_TD, body, headers).catch((error) => {
+          warn('topic log write error:', TOPIC_TD, toError(error).message);
+        });
       });
 
       await new Promise<void>((resolve) => {
@@ -400,11 +550,17 @@ setInterval(() => {
 // ---- Boot ------------------------------------------------------------------
 function boot(): void {
   if (!NR_USER || !NR_PASS) {
-    warn('NR_USER / NR_PASS not set — STOMP will not connect. Set them in proxy/.env');
+    warn('NR_USER / NR_PASS not set — STOMP will not connect. Set them in push/.env');
   }
 
   runStompLoop(broadcastMvt).catch((error) => {
     warn('stomp loop fatal:', toError(error).message);
+  });
+}
+
+for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+  process.on(signal, () => {
+    void flushTopicLogs().finally(() => process.exit(0));
   });
 }
 
